@@ -493,6 +493,41 @@ async function toWav(blob){
     return new Blob([h,pcm.buffer],{type:'audio/wav'});
   }finally{try{ac.close()}catch(e){}}
 }
+// Live meeschrijven via Gemini Live (werkt alleen met slimme modus); valt stil terug op opnemen + uitschrijven
+function liveTranscribe(ac,stream,onText){
+  const st={final:'',interim:'',ok:false,open:false,closed:false,waiters:[]};
+  let ws,proc,mute;
+  try{ws=new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key='+encodeURIComponent(S.key))}catch(e){return{end:async()=>st,st}}
+  ws.onopen=()=>{ws.send(JSON.stringify({setup:{model:'models/gemini-3.5-transcribe-live',generationConfig:{responseModalities:['TEXT']},inputAudioTranscription:{languageCodes:['nl-NL']}}}));st.open=true};
+  ws.onmessage=async ev=>{
+    let m;try{m=JSON.parse(typeof ev.data==='string'?ev.data:await ev.data.text())}catch(e){return}
+    const sc=m.serverContent;if(!sc)return;
+    if(sc.interimInputTranscription?.text!=null){st.interim=sc.interimInputTranscription.text;st.ok=true}
+    if(sc.inputTranscription?.text){st.final=(st.final+' '+sc.inputTranscription.text).replace(/\s+/g,' ').trim();st.interim='';st.ok=true;st.waiters.splice(0).forEach(f=>f())}
+    onText((st.final+' '+st.interim).trim());
+  };
+  ws.onerror=()=>{};ws.onclose=()=>{st.closed=true;st.waiters.splice(0).forEach(f=>f())};
+  try{
+    const src=ac.createMediaStreamSource(stream);proc=ac.createScriptProcessor(4096,1,1);mute=ac.createGain();mute.gain.value=0;
+    const ratio=ac.sampleRate/16000;
+    proc.onaudioprocess=e=>{
+      if(!st.open||ws.readyState!==1)return;
+      const x=e.inputBuffer.getChannelData(0),n=Math.floor(x.length/ratio),pcm=new Int16Array(n);
+      for(let i=0;i<n;i++){const v=Math.max(-1,Math.min(1,x[Math.floor(i*ratio)]));pcm[i]=v*0x7fff}
+      const b=new Uint8Array(pcm.buffer);let bin='';for(let i=0;i<b.length;i++)bin+=String.fromCharCode(b[i]);
+      ws.send(JSON.stringify({realtimeInput:{audio:{data:btoa(bin),mimeType:'audio/pcm;rate=16000'}}}));
+    };
+    src.connect(proc);proc.connect(mute);mute.connect(ac.destination);
+  }catch(e){}
+  return{st,end:async()=>{
+    try{proc&&(proc.onaudioprocess=null);proc&&proc.disconnect()}catch(e){}
+    if(ws.readyState===1&&st.ok){try{ws.send(JSON.stringify({realtimeInput:{audioStreamEnd:true}}))}catch(e){}
+      if(st.interim||!st.final)await new Promise(r=>{st.waiters.push(r);setTimeout(r,1800)})}
+    try{ws.close()}catch(e){}
+    if(st.interim){st.final=(st.final+' '+st.interim).trim();st.interim=''}
+    return st;
+  }};
+}
 async function record(field,btn,done){
   const AC=window.AudioContext||window.webkitAudioContext;let ac=null;try{ac=new AC();const p=ac.resume&&ac.resume();if(p&&p.catch)p.catch(()=>{})}catch(e){}
   micOn(btn,true);status('Microfoon openen…',true);
@@ -504,6 +539,8 @@ async function record(field,btn,done){
   let mr;try{mr=new MediaRecorder(stream)}catch(e){recState=null;stream.getTracks().forEach(t=>t.stop());micOn(btn,false);status('Opnemen lukt niet in deze browser. Gebruik de microfoon op je toetsenbord.');return}
   const chunks=[];mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
   let raf=0;const t0=Date.now();let last=t0,spoke=false,peak=0;
+  const base0=field.value.trim();
+  const live=ac?liveTranscribe(ac,stream,t=>{if(!t)return;field.value=(base0?base0+' ':'')+t;status('“'+t+'”',true)}):null;
   const stop=()=>{if(mr.state!=='inactive')mr.stop()};
   recState={stop};
   if(ac){try{const src=ac.createMediaStreamSource(stream),an=ac.createAnalyser();an.fftSize=1024;src.connect(an);const buf=new Uint8Array(an.fftSize);
@@ -513,7 +550,11 @@ async function record(field,btn,done){
       if(now-t0>30000||(works&&spoke&&now-last>1700)||(works&&now-t0>1500&&!spoke&&now-t0>9000)){stop();return}};raf=setInterval(tick,100)}catch(e){}}
   else setTimeout(stop,15000);
   mr.onstop=async()=>{
-    recState=null;clearInterval(raf);stream.getTracks().forEach(t=>t.stop());try{ac&&ac.close()}catch(e){}micOn(btn,false);
+    recState=null;clearInterval(raf);micOn(btn,false);
+    const ls=live?await live.end():null;
+    stream.getTracks().forEach(t=>t.stop());try{ac&&ac.close()}catch(e){}
+    if(ls&&ls.final){field.value=(base0?base0+' ':'')+ls.final;status('“'+ls.final+'”',true);done();return}
+    field.value=base0;
     const blob=new Blob(chunks,{type:mr.mimeType||chunks[0]?.type||'audio/mp4'});
     if(blob.size<1500){status('Niets gehoord. Tik en probeer opnieuw.');return}
     status('Even uitschrijven…',true);

@@ -6,7 +6,7 @@ Houd je eten bij door het in te spreken. Zeg bijvoorbeeld *"2 sneetjes brood en 
 
 ## Wat kan het
 
-- **Inspreken met één knop**: tik op de microfoon, praat, en na een korte stilte rekent de app het uit. Eindig met "voeg toe" om direct op te slaan. Met slimme modus neemt de app je stem zelf op en schrijft Gemini het uit; dat werkt ook betrouwbaar in de app op je iPhone-beginscherm. Zonder slimme modus gebruikt hij de spraakherkenning van je browser, die op iPhone niet altijd werkt vanaf het beginscherm.
+- **Inspreken met één knop**: tik op de microfoon, praat, en na een korte stilte rekent de app het uit. Eindig met "voeg toe" om direct op te slaan. Met slimme modus zie je live wat je zegt (Gemini Live) en neemt de app je stem ook zelf op als reserve; dat werkt ook betrouwbaar in de app op je iPhone-beginscherm. Zonder slimme modus gebruikt hij de spraakherkenning van je browser, die op iPhone niet altijd werkt vanaf het beginscherm.
 - **Gratis en offline**: een ingebouwde lijst van bijna 200 gangbare Nederlandse producten (ruim 800 zoekwoorden) en porties (sneetje, plak, glas, handje, bord…).
 - **Aanpassen door te praten**: "geen banaan", "150 gram havermout", "en nog een appel". Of pas de grammen per product aan.
 - **Eerdere maaltijden overnemen**: "hetzelfde ontbijt als gisteren" of "wat ik dinsdag als lunch had, maar zonder banaan". Of tik op **Naar vandaag** bij een oude dag.
