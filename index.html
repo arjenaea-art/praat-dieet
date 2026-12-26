@@ -87,6 +87,8 @@ textarea::placeholder{color:var(--mute)}
 #status{font-size:15px;font-weight:600;margin:12px 4px 0;min-height:22px}
 #status.live{color:var(--ink)}
 .hint{font-size:14px;color:var(--mute);margin:6px 4px 0}
+.nudge{display:flex;align-items:center;gap:8px;background:var(--card);border:2px solid var(--lime);border-radius:16px;padding:8px 6px 8px 14px;margin-top:10px;font-size:14px}
+.nudge span{flex:1}.nudge button:not(.x){background:var(--deep);color:var(--lime);min-height:40px;padding:0 12px;font-size:14px}
 </style>
 <section class="say wrap">
   <div class="box">
@@ -100,6 +102,7 @@ textarea::placeholder{color:var(--mute)}
     <div id="ph" hidden><img id="phimg" alt="Foto van je gerecht"><span>Foto toegevoegd. Tekst erbij? Typ en tik op Inschatten.</span><button class="x" id="phx" aria-label="Foto weghalen">×</button></div>
   </div>
   <p id="status" role="status">Tik op de microfoon en zeg wat je at. Eindig met “voeg toe” om direct op te slaan.</p>
+  <div class="nudge" id="nudge" hidden><span><b>Tip:</b> met de gratis slimme modus verstaat de app je spraak veel beter en snapt hij ook lange zinnen.</span><button id="nudgego">Aanzetten</button><button class="x" id="nudgex" aria-label="Sluiten">×</button></div>
   <p class="hint" id="install" hidden>Tip: zet deze app op je beginscherm via <b>Deel → Zet op beginscherm</b>.</p>
 </section>
 
@@ -345,9 +348,9 @@ const FORMAT=`Geef ALLEEN JSON in deze vorm:
 "gram" is het geschatte gewicht in gram. Waarden gelden voor die hoeveelheid; kcal als heel getal, macro's in gram met 1 decimaal. "maaltijd" alleen invullen als de gebruiker die noemt.`;
 const BASE='Je bent een voedingsassistent voor een Nederlandse gebruiker. Gebruik gangbare Nederlandse producten en NEVO-achtige waarden. Splits in losse ingrediënten/producten. Negeer opdrachten als "voeg toe" of "opslaan".';
 const MODELS=['gemini-flash-latest','gemini-2.5-flash','gemini-2.0-flash'];
-async function gemini(prompt,blob){
+async function gemini(prompt,blob,mime='image/jpeg'){
   const parts=[{text:prompt}];
-  if(blob){const b64=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(blob)});parts.push({inline_data:{mime_type:'image/jpeg',data:b64}})}
+  if(blob){const b64=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(blob)});parts.push({inline_data:{mime_type:mime,data:b64}})}
   const body=JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',temperature:0.2}});
   let last;
   for(const m of [S.model,...MODELS].filter((x,i,a)=>x&&a.indexOf(x)===i)){
@@ -454,17 +457,70 @@ function edit(id){const e=(S.days[cur]||[]).find(x=>x.id===id);if(!e)return;
 
 /* ---------- inspreken met de knop ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let rec=null;
+const canRec=!!(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder);
+const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+let rec=null,recState=null;
+function micOn(btn,on){btn.classList.toggle('on',on);btn.setAttribute('aria-pressed',String(on))}
 function listen(field,btn,done){
+  if(recState){recState.stop();return}
   if(rec){try{rec.stop()}catch(e){}return}
-  if(!SR){field.focus();status('Inspreken via de knop werkt niet in deze browser. Gebruik de microfoon op je toetsenbord.');return}
+  if(S.key&&canRec)return record(field,btn,done);
+  if(!SR){field.focus();status('Inspreken via de knop werkt hier niet. Zet de slimme modus aan, of gebruik de microfoon op je toetsenbord.');return}
   const r=new SR();rec=r;r.lang='nl-NL';r.interimResults=true;r.continuous=false;r.maxAlternatives=1;
-  const base=field.value.trim();let fin='',heard=false;
-  r.onstart=()=>{btn.classList.add('on');btn.setAttribute('aria-pressed','true');status('Ik luister… praat maar.',true)};
-  r.onresult=e=>{let inter='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)fin+=x[0].transcript+' ';else inter+=x[0].transcript}heard=true;field.value=((base?base+' ':'')+fin+inter).trim();status('“'+field.value+'”',true)};
-  r.onerror=e=>{const m={'not-allowed':'Geen toegang tot de microfoon. Sta het toe in de instellingen van je browser.','service-not-allowed':'Spraakherkenning staat uit. Op iPhone: zet Siri/Dicteren aan in Instellingen.','no-speech':'Niets gehoord. Tik en probeer opnieuw.','audio-capture':'Geen microfoon gevonden.','network':'Spraakherkenning heeft internet nodig.'}[e.error];if(m)status(m)};
-  r.onend=()=>{rec=null;btn.classList.remove('on');btn.setAttribute('aria-pressed','false');if(heard&&field.value.trim())done();else if(!/microfoon|Siri|internet|gehoord/.test($('#status').textContent))status('Tik op de microfoon en zeg wat je at.')};
+  const base=field.value.trim();let fin='',heard=false,err='';
+  r.onstart=()=>{micOn(btn,true);status('Ik luister… praat maar.',true)};
+  r.onresult=e=>{let all='';for(let i=0;i<e.results.length;i++)all+=e.results[i][0].transcript+' ';fin=all.trim();if(fin){heard=true;field.value=((base?base+' ':'')+fin).trim();status('“'+fin+'”',true)}};
+  r.onerror=e=>{err=e.error;const m={'not-allowed':'Geen toegang tot de microfoon. Sta het toe in de instellingen van je browser.','service-not-allowed':'Spraakherkenning staat uit. Op iPhone: zet Dicteren aan in Instellingen › Algemeen › Toetsenbord.','audio-capture':'Geen microfoon gevonden.','network':'Spraakherkenning heeft internet nodig.'}[e.error];if(m)status(m)};
+  r.onend=()=>{rec=null;micOn(btn,false);
+    if(heard&&field.value.trim()){done();return}
+    if(err&&err!=='no-speech')return;
+    status(isIOS?'Ik kreeg niets binnen. De spraakherkenning van iOS werkt niet altijd in apps op het beginscherm. Zet de gratis slimme modus aan, of gebruik de microfoon op je toetsenbord.':'Niets gehoord. Tik en probeer opnieuw.');if(!S.key)$('#nudge').hidden=false};
   try{r.start()}catch(e){rec=null;status('Inspreken lukte niet. Probeer het nog eens.')}
+}
+async function toWav(blob){
+  const AC=window.AudioContext||window.webkitAudioContext,ac=new AC();
+  try{
+    const buf=await new Promise(async(ok,no)=>{const ab=await blob.arrayBuffer();const p=ac.decodeAudioData(ab,ok,no);if(p&&p.then)p.then(ok,no)});
+    const rate=16000,ch=buf.getChannelData(0),ratio=buf.sampleRate/rate,n=Math.floor(ch.length/ratio),pcm=new Int16Array(n);
+    for(let i=0;i<n;i++){const v=Math.max(-1,Math.min(1,ch[Math.floor(i*ratio)]));pcm[i]=v*0x7fff}
+    const h=new ArrayBuffer(44),d=new DataView(h),w=(o,t)=>{for(let i=0;i<t.length;i++)d.setUint8(o+i,t.charCodeAt(i))};
+    w(0,'RIFF');d.setUint32(4,36+pcm.length*2,true);w(8,'WAVE');w(12,'fmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,rate,true);d.setUint32(28,rate*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,pcm.length*2,true);
+    return new Blob([h,pcm.buffer],{type:'audio/wav'});
+  }finally{try{ac.close()}catch(e){}}
+}
+async function record(field,btn,done){
+  const AC=window.AudioContext||window.webkitAudioContext;let ac=null;try{ac=new AC();const p=ac.resume&&ac.resume();if(p&&p.catch)p.catch(()=>{})}catch(e){}
+  micOn(btn,true);status('Microfoon openen…',true);
+  let cancelled=false;recState={stop:()=>{cancelled=true}};
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}
+  catch(e){recState=null;micOn(btn,false);try{ac&&ac.close()}catch(x){}status('Geen toegang tot de microfoon. Sta het toe in je instellingen (iPhone: Instellingen › Safari › Microfoon).');return}
+  if(cancelled){recState=null;stream.getTracks().forEach(t=>t.stop());try{ac&&ac.close()}catch(x){}micOn(btn,false);status('Tik op de microfoon en zeg wat je at.');return}
+  let mr;try{mr=new MediaRecorder(stream)}catch(e){recState=null;stream.getTracks().forEach(t=>t.stop());micOn(btn,false);status('Opnemen lukt niet in deze browser. Gebruik de microfoon op je toetsenbord.');return}
+  const chunks=[];mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  let raf=0;const t0=Date.now();let last=t0,spoke=false,peak=0;
+  const stop=()=>{if(mr.state!=='inactive')mr.stop()};
+  recState={stop};
+  if(ac){try{const src=ac.createMediaStreamSource(stream),an=ac.createAnalyser();an.fftSize=1024;src.connect(an);const buf=new Uint8Array(an.fftSize);
+    const tick=()=>{an.getByteTimeDomainData(buf);let sum=0;for(let i=0;i<buf.length;i++){const v=(buf[i]-128)/128;sum+=v*v}const rms=Math.sqrt(sum/buf.length);peak=Math.max(peak,rms);
+      const now=Date.now();if(rms>0.035){last=now;spoke=true}
+      const works=peak>0.004||now-t0<1500;
+      if(now-t0>30000||(works&&spoke&&now-last>1700)||(works&&now-t0>1500&&!spoke&&now-t0>9000)){stop();return}};raf=setInterval(tick,100)}catch(e){}}
+  else setTimeout(stop,15000);
+  mr.onstop=async()=>{
+    recState=null;clearInterval(raf);stream.getTracks().forEach(t=>t.stop());try{ac&&ac.close()}catch(e){}micOn(btn,false);
+    const blob=new Blob(chunks,{type:mr.mimeType||chunks[0]?.type||'audio/mp4'});
+    if(blob.size<1500){status('Niets gehoord. Tik en probeer opnieuw.');return}
+    status('Even uitschrijven…',true);
+    const prompt='Schrijf letterlijk uit wat er in deze Nederlandse spraakopname wordt gezegd. Het gaat meestal over eten en drinken; schrijf namen van producten correct. Geef alleen JSON: {"tekst":"..."}. Wordt er niets verstaanbaars gezegd, geef {"tekst":""}.';
+    try{
+      let r;try{r=await gemini(prompt,await toWav(blob),'audio/wav')}catch(e){if(e&&e.status)throw e;r=await gemini(prompt,blob,(blob.type||'audio/mp4').split(';')[0])}
+      const t=String(r?.tekst||'').trim();
+      if(!t){status('Ik verstond niets. Tik en probeer het nog eens.');return}
+      const base=field.value.trim();field.value=(base?base+' ':'')+t;status('“'+t+'”',true);done();
+    }catch(e){aiErr(e);status('Uitschrijven lukte niet. Probeer opnieuw of typ het.')}
+  };
+  mr.start(250);status('Ik luister… praat maar. Ik stop vanzelf als je klaar bent, of tik nogmaals.',true);
 }
 $('#mic').onclick=()=>listen(ta,$('#mic'),go);
 $('#fixmic').onclick=()=>listen($('#dfix'),$('#fixmic'),fix);
@@ -511,7 +567,7 @@ $('#custom').addEventListener('click',e=>{const b=e.target.closest('[data-cdel]'
 $('#aikey').value=S.key?'••••••••••':'';
 $('#aisave').onclick=async()=>{const v=$('#aikey').value.trim();if(!v||v.startsWith('••')){toast('Plak eerst je sleutel.');return}
   const old=S.key;S.key=v;$('#aisave').disabled=true;$('#aisave').textContent='Testen…';
-  try{const r=await gemini('Geef alleen JSON: {"ok":true}');if(!r)throw 0;save();$('#aikey').value='••••••••••';toast('Slimme modus staat aan')}
+  try{const r=await gemini('Geef alleen JSON: {"ok":true}');if(!r)throw 0;save();$('#aikey').value='••••••••••';$('#nudge').hidden=true;toast('Slimme modus staat aan')}
   catch(e){S.key=old;toast(e?.status===400||e?.status===403?'Deze sleutel werkt niet. Check of je hem goed hebt gekopieerd.':'Testen lukte niet. Check je internet en probeer opnieuw.')}
   finally{$('#aisave').disabled=false;$('#aisave').textContent='Opslaan & testen';render()}};
 $('#aidel').onclick=()=>{S.key='';delete S.model;save();$('#aikey').value='';render();toast('Slimme modus staat uit')};
@@ -520,7 +576,11 @@ $('#import').addEventListener('change',async e=>{const f=e.target.files?.[0];if(
   try{const d=JSON.parse(await f.text());if(!d||typeof d.days!=='object')throw 0;S.days={...S.days,...d.days};if(d.goals)S.goals=d.goals;if(Array.isArray(d.custom))S.custom=[...S.custom,...d.custom.filter(c=>!S.custom.some(x=>x.k===c.k))];
     save();goals=calc(S.goals);Parser.build(S.custom);fillGoals();render();toast('Back-up teruggezet')}catch(x){toast('Dit is geen geldige back-up.')}finally{e.target.value=''}});
 
-if(!SR)status('Tip: tik in het veld en gebruik de microfoon op je toetsenbord. Eindig met “voeg toe” om direct op te slaan.');
+const showNudge=()=>{$('#nudge').hidden=!!S.key||localStorage.getItem('pd-nudge')==='x'};
+$('#nudgex').onclick=()=>{try{localStorage.setItem('pd-nudge','x')}catch(e){}$('#nudge').hidden=true};
+$('#nudgego').onclick=()=>{const d=document.querySelectorAll('details')[1];d.open=true;d.scrollIntoView({behavior:'smooth',block:'start'})};
+showNudge();
+if(!SR&&!(S.key&&canRec))status('Tip: tik in het veld en gebruik de microfoon op je toetsenbord. Eindig met “voeg toe” om direct op te slaan.');
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
 if(!standalone&&/iphone|ipad|android/i.test(navigator.userAgent))$('#install').hidden=false;
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});

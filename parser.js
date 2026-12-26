@@ -9,7 +9,7 @@
     el: 15, eetlepel: 15, eetlepels: 15, tl: 5, theelepel: 5, theelepels: 5,
     glas: 200, glazen: 200, glaasje: 150, kop: 150, kopje: 150, kopjes: 150, koppen: 150, mok: 250, beker: 250,
     schaal: 250, schaaltje: 150, kom: 250, kommetje: 175, bord: 350, bordje: 250,
-    handje: 25, handjevol: 25, hand: 25, plak: 20, plakje: 20, plakjes: 20, plakken: 20,
+    handje: 25, handjevol: 25, handvol: 25, hand: 25, plak: 20, plakje: 20, plakjes: 20, plakken: 20,
     sneetje: 35, sneetjes: 35, snee: 35, sneden: 35, boterham: 35, boterhammen: 35,
     bakje: 150, bakjes: 150, blik: 330, blikje: 330, blikjes: 330, flesje: 330, fles: 500, pakje: 200, zak: 150, zakje: 40,
     stuk: 0, stuks: 0, stukje: 0, stukjes: 0, portie: 0, porties: 0, keer: 0, punt: 0, punten: 0, part: 0, partje: 0, schijf: 0, schijfje: 0,
@@ -75,6 +75,9 @@
       if (t === 'een' && w[i + 1] === 'paar') { qty = 2; i += 2; continue; }
       break;
     }
+    // grote / kleine portie
+    let mult = 1;
+    w = w.filter(x => { if (/^(grote|groot|flinke|dikke|ruime)$/.test(x)) { mult = 1.5; return false } if (/^(kleine|klein|halve kleine|mini|dunne)$/.test(x)) { mult = 0.7; return false } return true });
     // "een beetje"
     if (w[i] === 'beetje') { qty = (qty || 1) * 0.5; i++; }
     if (w[i] && w[i] in UNIT) { unit = w[i]; i++; }
@@ -92,6 +95,11 @@
     if (!rest) return null;
     let f = match(rest);
     if (!f) return { n: rest, q: qty != null ? fmtQ(qty) + (unit ? ' ' + unit : '') : '', unknown: true, kcal: 0, p: 0, c: 0, f: 0 };
+    // tweede product in dezelfde woorden, bv. "broodje kaas", "tosti ham"
+    let also = null;
+    { const used = new Set(String(f.a).split('|').flatMap(a => norm(a).split(' ').map(stem)));
+      const left = norm(rest).split(' ').filter(x => !used.has(stem(x))).join(' ');
+      if (left && left !== rest) { const g2 = match(left); if (g2 && g2.k !== f.k && !String(f.a).includes(left)) also = g2; } }
     const n = qty == null ? 1 : qty;
     let grams, label;
     if (unit && (MASS.has(unit) || VOL.has(unit))) {
@@ -106,18 +114,31 @@
       grams = n * f.g;
       label = qty == null ? `1 portie (~${Math.round(grams)} g)` : `${fmtQ(n)}× (~${Math.round(grams)} g)`;
     }
-    return make(f, grams, label);
+    if (mult !== 1) { grams *= mult; label = (mult > 1 ? 'grote ' : 'kleine ') + label.replace(/~\d+/, '~' + Math.round(grams)); }
+    const out = [make(f, grams, label)];
+    if (also) out.push(make(also, also.g * (qty && !unit ? Math.min(qty, 4) : 1), `1 portie (~${Math.round(also.g)} g)`));
+    return out;
   }
 
   const SPLIT = /\s*(?:,|;|\+|\bplus\b|\ben daarnaast\b|\ben ook\b|\bmet daarbij\b|\bmet\b|\ben\b|\bplus\b)\s*/;
   function detectMeal(t) {
     const m = norm(t).match(/\b(?:als|voor|bij|tijdens|mijn)?\s*(ontbijt|ontbeten|lunch|geluncht|middageten|diner|avondeten|avondmaal|snack|tussendoortje|tussendoor)\b/);
-    return m ? MEALW[m[1]] : null;
+    if (m) return MEALW[m[1]];
+    const t2 = norm(t);
+    return /\bvanochtend\b/.test(t2) ? 'ontbijt' : /\bvanmiddag\b/.test(t2) ? 'lunch' : /\bvanavond\b/.test(t2) ? 'diner' : null;
   }
   function parse(text) {
     const parts = String(text).split(SPLIT).map(s => s.trim()).filter(Boolean);
     const items = [];
-    for (const p of parts) { const it = parseChunk(p); if (it) items.push(it); }
+    const MILK = new Set(['halfvollemelk', 'vollemelk', 'mageremelk', 'havermelk', 'sojamelk', 'amandelmelk']);
+    for (const p of parts) {
+      let it = parseChunk(p); if (!it) continue; if (!Array.isArray(it)) it = [it];
+      for (const x of it) {
+        const prev = items[items.length - 1];
+        if (prev && (prev.key === 'koffie' || prev.key === 'thee') && MILK.has(x.key) && /portie/.test(x.q)) { const k = 20 / x.g; Object.assign(x, { q: 'scheutje (~20 ml)', g: 20, kcal: Math.round(x.kcal * k), p: r1(x.p * k), c: r1(x.c * k), f: r1(x.f * k) }); }
+        items.push(x);
+      }
+    }
     return { items, meal: detectMeal(text) };
   }
 
