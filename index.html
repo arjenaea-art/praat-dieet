@@ -233,7 +233,7 @@ ol{padding-left:20px;margin:10px 0;font-size:15px}
       <li>Tik op <b>Create API key</b> en kopieer de sleutel.</li>
       <li>Plak hem hieronder. Hij blijft alleen op dit apparaat.</li>
     </ol>
-    <label class="lbl">Gemini API-sleutel<input id="aikey" type="password" autocomplete="off" placeholder="AIza…"></label>
+    <label class="lbl">Gemini API-sleutel<input id="aikey" type="password" autocomplete="off" placeholder="Plak hier je sleutel"></label>
     <div class="two"><button class="dark" id="aisave">Opslaan & testen</button><button class="ghost" id="aidel" style="min-height:44px">Verwijderen</button></div>
     <p class="fine">Let op: in de gratis versie mag Google je verzoeken gebruiken om hun producten te verbeteren.</p>
   </details>
@@ -285,7 +285,7 @@ const PRESETS=[['Balans',30,25],['Veel eiwit',35,25],['Sport',25,20],['Low carb'
 /* ---------- opslag (alleen op dit apparaat) ---------- */
 const KEY='praat-dieet-v1';
 let S={days:{},goals:{kcal:2500,pp:30,fp:25},custom:[],key:''};
-try{S={...S,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch(e){}
+try{S={...S,...JSON.parse(localStorage.getItem(KEY)||'{}')};delete S.model}catch(e){}
 let goals=calc(S.goals),cur=today(),draft=null,busy=false;
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Opslaan mislukt: opslag van de browser is vol.')}};
 try{navigator.storage?.persist?.()}catch(e){}
@@ -347,24 +347,29 @@ const FORMAT=`Geef ALLEEN JSON in deze vorm:
 {"maaltijd":"ontbijt"|"lunch"|"diner"|"snack"|null,"items":[{"naam":"havermout","hoeveelheid":"100 g","gram":100,"kcal":372,"eiwit":13.5,"koolhydraten":58.7,"vet":7.0}]}
 "gram" is het geschatte gewicht in gram. Waarden gelden voor die hoeveelheid; kcal als heel getal, macro's in gram met 1 decimaal. "maaltijd" alleen invullen als de gebruiker die noemt.`;
 const BASE='Je bent een voedingsassistent voor een Nederlandse gebruiker. Gebruik gangbare Nederlandse producten en NEVO-achtige waarden. Splits in losse ingrediënten/producten. Negeer opdrachten als "voeg toe" of "opslaan".';
-const MODELS=['gemini-flash-latest','gemini-2.5-flash','gemini-2.0-flash'];
+// Snelste eerst. Reageert een model niet op tijd, is het vol of bestaat het niet meer, dan volgt het volgende.
+const MODELS=['gemini-3.5-flash-lite','gemini-3.8-flash','gemini-flash-latest'];
+const isKeyErr=e=>[400,401,403].includes(e?.status);
 async function gemini(prompt,blob,mime='image/jpeg'){
   const parts=[{text:prompt}];
   if(blob){const b64=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(blob)});parts.push({inline_data:{mime_type:mime,data:b64}})}
   const body=JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',temperature:0.2}});
-  let last;
-  for(const m of [S.model,...MODELS].filter((x,i,a)=>x&&a.indexOf(x)===i)){
-    const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':S.key},body});
-    if(res.status===404){last={status:404};continue}
-    if(!res.ok){const e=await res.json().catch(()=>({}));throw{status:res.status,msg:e?.error?.message||''}}
-    if(S.model!==m){S.model=m;save()}
-    const j=await res.json();const txt=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').replace(/```json|```/g,'').trim();
-    return JSON.parse(txt||'{}');
+  const wait=blob?30000:15000;let last;
+  for(const m of MODELS){
+    const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),wait);
+    try{
+      const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':S.key},body,signal:ac.signal});
+      if(!res.ok){const e=await res.json().catch(()=>({}));last={status:res.status,msg:e?.error?.message||''};
+        if(res.status===404||res.status===429||res.status>=500)continue;throw last}
+      const j=await res.json();const txt=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').replace(/```json|```/g,'').trim();
+      return JSON.parse(txt||'{}');
+    }catch(e){if(!ac.signal.aborted)throw e;last={status:'timeout'}}
+    finally{clearTimeout(timer)}
   }
   throw last||{status:0};
 }
 const fromAI=r=>(r?.items||[]).map(i=>{const g=Math.round(+i.gram||0),o={n:String(i.naam||'?').slice(0,80),q:String(i.hoeveelheid||'').slice(0,40),kcal:Math.round(+i.kcal||0),p:r1(i.eiwit),c:r1(i.koolhydraten),f:r1(i.vet)};if(g>0){o.g=g;o.b=[o.kcal/g*100,o.p/g*100,o.c/g*100,o.f/g*100]}return o}).filter(i=>i.n);
-const aiErr=e=>toast(e?.status===400||e?.status===403?'Je Gemini-sleutel lijkt niet te kloppen. Check hem bij Slimme modus.':e?.status===429?'Even te veel verzoeken bij Gemini. Ik gebruik nu de ingebouwde lijst.':'Slimme modus lukte niet, ik gebruik de ingebouwde lijst.');
+const aiErr=e=>toast(isKeyErr(e)?'Je Gemini-sleutel lijkt niet te kloppen. Check hem bij Slimme modus.':e?.status===429?'Even te veel verzoeken bij Gemini. Ik gebruik nu de ingebouwde lijst.':e?.status==='timeout'?'Gemini reageert te traag. Ik gebruik nu de ingebouwde lijst.':'Slimme modus lukte niet, ik gebruik de ingebouwde lijst.');
 
 /* ---------- inschatten ---------- */
 const ADD=/[,.\s]*(en\s+)?(voeg\s+(deze|dit|het|hem|ze|dat)?\s*toe|toevoegen|sla\s+(het\s+)?op|opslaan)[.!\s]*$/i;
@@ -568,9 +573,9 @@ $('#aikey').value=S.key?'••••••••••':'';
 $('#aisave').onclick=async()=>{const v=$('#aikey').value.trim();if(!v||v.startsWith('••')){toast('Plak eerst je sleutel.');return}
   const old=S.key;S.key=v;$('#aisave').disabled=true;$('#aisave').textContent='Testen…';
   try{const r=await gemini('Geef alleen JSON: {"ok":true}');if(!r)throw 0;save();$('#aikey').value='••••••••••';$('#nudge').hidden=true;toast('Slimme modus staat aan')}
-  catch(e){S.key=old;toast(e?.status===400||e?.status===403?'Deze sleutel werkt niet. Check of je hem goed hebt gekopieerd.':'Testen lukte niet. Check je internet en probeer opnieuw.')}
+  catch(e){S.key=old;toast(isKeyErr(e)?'Deze sleutel werkt niet. Check of je hem goed hebt gekopieerd.':e?.status===429?'Gemini zit aan zijn limiet. Probeer het zo opnieuw.':e?.status==='timeout'||e?.status>=500?'Gemini reageert nu niet. Probeer het zo opnieuw.':'Testen lukte niet. Check je internet en probeer opnieuw.')}
   finally{$('#aisave').disabled=false;$('#aisave').textContent='Opslaan & testen';render()}};
-$('#aidel').onclick=()=>{S.key='';delete S.model;save();$('#aikey').value='';render();toast('Slimme modus staat uit')};
+$('#aidel').onclick=()=>{S.key='';save();$('#aikey').value='';render();toast('Slimme modus staat uit')};
 $('#export').onclick=()=>{const data={...S,key:undefined,exported:new Date().toISOString()};const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));a.download=`praat-dieet-backup-${today()}.json`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
 $('#import').addEventListener('change',async e=>{const f=e.target.files?.[0];if(!f)return;
   try{const d=JSON.parse(await f.text());if(!d||typeof d.days!=='object')throw 0;S.days={...S.days,...d.days};if(d.goals)S.goals=d.goals;if(Array.isArray(d.custom))S.custom=[...S.custom,...d.custom.filter(c=>!S.custom.some(x=>x.k===c.k))];
