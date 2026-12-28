@@ -16,6 +16,17 @@ Houd je eten bij door het in te spreken. Zeg bijvoorbeeld *"2 sneetjes brood en 
 
 Alles staat alleen op je eigen telefoon. Iedereen die de app opent, heeft zijn eigen dagboek. Maak af en toe een back-up via **Back-up**. Met **Kopieer dagboek** zet je de laatste 60 dagen op je klembord om in een andere app te plakken.
 
+## Doorsturen naar je eigen spreadsheet (optioneel)
+
+Onder **Doorsturen** plak je de link van een eigen Google Apps Script. Daarna gaat elke gewijzigde dag vanzelf naar je eigen Google-spreadsheet. Het script staat in [`koppeling/Koppeling.gs`](koppeling/Koppeling.gs):
+
+1. Maak een lege Google-spreadsheet en zet in rij 1: `datum`, `bijgewerkt`, `gegevens`.
+2. Kies **Extensies > Apps Script**, vervang alles door het script en sla op.
+3. Kies **Implementeren > Nieuwe implementatie > Web-app**. Uitvoeren als: **ik**. Toegang: **iedereen**.
+4. Kopieer de link die eindigt op `/exec` en plak hem in de app.
+
+De link is een geheim: wie hem heeft, kan in je spreadsheet schrijven. Lezen kan er niet mee.
+
 ## Op je telefoon zetten
 
 - **iPhone**: open de link in **Safari** → tik op **Deel** → **Zet op beginscherm**.

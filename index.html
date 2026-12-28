@@ -244,6 +244,15 @@ ol{padding-left:20px;margin:10px 0;font-size:15px}
     <div id="custom"></div>
   </details>
 
+  <details id="linkbox">
+    <summary>Doorsturen <small id="lksum">uit</small></summary>
+    <p class="fine">Stuur je dagboek vanzelf door naar je eigen Google-spreadsheet, bijvoorbeeld voor LIFE OS. Na elke maaltijd gaat die dag mee. Zonder internet wacht hij en stuurt hij later.</p>
+    <label class="lbl">Link van je koppeling<input id="lkurl" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    <div class="two"><button class="dark" id="lksave">Koppel & test</button><button class="ghost" id="lkoff" style="min-height:44px">Ontkoppel</button></div>
+    <p class="fine" id="lkstat"></p>
+    <p class="fine">Deel deze link met niemand: wie hem heeft, kan in jouw spreadsheet schrijven. Je Gemini-sleutel en wat je letterlijk zei gaan niet mee.</p>
+  </details>
+
   <details>
     <summary>Back-up</summary>
     <p class="fine">Je gegevens staan alleen op dit apparaat. Maak af en toe een back-up, of zet ze zo over naar een andere telefoon.</p>
@@ -286,7 +295,7 @@ const PRESETS=[['Balans',30,25],['Veel eiwit',35,25],['Sport',25,20],['Low carb'
 
 /* ---------- opslag (alleen op dit apparaat) ---------- */
 const KEY='praat-dieet-v1';
-let S={days:{},goals:{kcal:2500,pp:30,fp:25},custom:[],key:''};
+let S={days:{},goals:{kcal:2500,pp:30,fp:25},custom:[],key:'',link:'',due:{},sentAt:''};
 try{S={...S,...JSON.parse(localStorage.getItem(KEY)||'{}')};delete S.model}catch(e){}
 let goals=calc(S.goals),cur=today(),draft=null,busy=false;
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Opslaan mislukt: opslag van de browser is vol.')}};
@@ -298,7 +307,7 @@ const guessMeal=()=>{const d=new Date(),h=d.getHours()+d.getMinutes()/60;return 
 const sumOf=list=>list.reduce((a,e)=>{(e.items||[]).forEach(i=>{a.kcal+=+i.kcal||0;a.p+=+i.p||0;a.c+=+i.c||0;a.f+=+i.f||0});return a},{kcal:0,p:0,c:0,f:0});
 const pills=x=>`<span class="p">E ${fmt(x.p)}g</span><span class="c">K ${fmt(x.c)}g</span><span class="f">V ${fmt(x.f)}g</span>`;
 const dayLabel=d=>{const t=today();return d===t?'vandaag':d===shift(t,-1)?'gisteren':d===shift(t,-2)?'eergisteren':parseD(d).toLocaleDateString('nl-NL',{weekday:'long',day:'numeric',month:'long'})};
-function saveDay(date,mutate){const next=mutate([...(S.days[date]||[])]);if(next.length)S.days[date]=next;else delete S.days[date];save();render()}
+function saveDay(date,mutate){const next=mutate([...(S.days[date]||[])]);if(next.length)S.days[date]=next;else delete S.days[date];if(S.link){S.due[date]=1;later(1500)}save();render()}
 
 let tt;
 function toast(msg,label,fn){$('#tmsg').textContent=msg;const b=$('#tbtn');b.hidden=!label;b.textContent=label||'';b.onclick=()=>{$('#toast').hidden=true;fn&&fn()};$('#toast').hidden=false;clearTimeout(tt);tt=setTimeout(()=>$('#toast').hidden=true,6000)}
@@ -619,15 +628,37 @@ $('#aisave').onclick=async()=>{const v=$('#aikey').value.trim();if(!v||v.startsW
   catch(e){S.key=old;toast(isKeyErr(e)?'Deze sleutel werkt niet. Check of je hem goed hebt gekopieerd.':e?.status===429?'Gemini zit aan zijn limiet. Probeer het zo opnieuw.':e?.status==='timeout'||e?.status>=500?'Gemini reageert nu niet. Probeer het zo opnieuw.':'Testen lukte niet. Check je internet en probeer opnieuw.')}
   finally{$('#aisave').disabled=false;$('#aisave').textContent='Opslaan & testen';render()}};
 $('#aidel').onclick=()=>{S.key='';save();$('#aikey').value='';render();toast('Slimme modus staat uit')};
-$('#export').onclick=()=>{const data={...S,key:undefined,exported:new Date().toISOString()};const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));a.download=`praat-dieet-backup-${today()}.json`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
+$('#export').onclick=()=>{const data={...S,key:undefined,link:undefined,due:undefined,sentAt:undefined,exported:new Date().toISOString()};const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));a.download=`praat-dieet-backup-${today()}.json`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
 /* dagboek naar het klembord: alleen datum, tijd, maaltijd en producten; niet wat je letterlijk zei en niet je sleutel */
-const diary=()=>{const from=shift(today(),-60),days={};Object.keys(S.days).filter(d=>d>=from).sort().forEach(d=>{const l=(S.days[d]||[]).map(e=>({id:e.id,time:e.time||'',meal:e.meal||'snack',items:(e.items||[]).map(i=>({n:i.n,q:i.q||'',kcal:Math.round(+i.kcal||0),p:r1(i.p),c:r1(i.c),f:r1(i.f)}))})).filter(e=>e.items.length);if(l.length)days[d]=l});return{app:'praat-dieet',v:1,days,goals:S.goals}};
+const plain=d=>(S.days[d]||[]).map(e=>({id:e.id,time:e.time||'',meal:e.meal||'snack',items:(e.items||[]).map(i=>({n:i.n,q:i.q||'',kcal:Math.round(+i.kcal||0),p:r1(i.p),c:r1(i.c),f:r1(i.f)}))})).filter(e=>e.items.length);
+const diary=()=>{const from=shift(today(),-60),days={};Object.keys(S.days).filter(d=>d>=from).sort().forEach(d=>{const l=plain(d);if(l.length)days[d]=l});return{app:'praat-dieet',v:1,days,goals:S.goals}};
+
+/* ---------- doorsturen naar je eigen spreadsheet ----------
+   Elke gewijzigde dag gaat in zijn geheel mee, ook een leeggemaakte dag. Pas na een bevestiging is hij afgevinkt. */
+const LK=/^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,}\/exec$/;let lkT=0,lkBusy=false,lkErr='',lkTry=0;
+const post=async(url,b)=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),30000);try{const r=await fetch(url,{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({app:'praat-dieet',v:1,...b}),signal:c.signal});const j=JSON.parse(await r.text());if(!j||!j.ok)throw new Error(j&&j.fout||'geweigerd');return j}finally{clearTimeout(t)}};
+function later(ms){if(!S.link)return;clearTimeout(lkT);lkT=setTimeout(push,ms)}
+async function push(){const all=Object.keys(S.due||{});if(!S.link||lkBusy||!all.length){lkShow();return}if(navigator.onLine===false){lkErr='geen internet';lkShow();return}
+  const ds=all.sort().reverse().slice(0,40),days={};ds.forEach(d=>days[d]=plain(d));const was=ds.map(d=>JSON.stringify(days[d]));lkBusy=true;lkShow();
+  try{await post(S.link,{days});ds.forEach((d,i)=>{if(JSON.stringify(plain(d))===was[i])delete S.due[d]});S.sentAt=new Date().toISOString();lkErr='';lkTry=0;save()}
+  catch(e){lkErr='niet gelukt';lkTry++}
+  lkBusy=false;lkShow();if(Object.keys(S.due).length)later(lkErr?Math.min(3e5,5e3*2**Math.min(lkTry,6)):300)}
+function lkShow(){const n=Object.keys(S.due||{}).length,t=S.sentAt?new Date(S.sentAt):null,w=t?(ds(t)===today()?'vandaag':t.toLocaleDateString('nl-NL',{day:'numeric',month:'short'}))+' '+pad(t.getHours())+':'+pad(t.getMinutes()):'';
+  $('#lksum').textContent=!S.link?'uit':n?(lkBusy?'bezig…':'wacht'):'aan';$('#lkstat').textContent=!S.link?'':lkBusy?'Bezig met versturen…':n?`${n} ${n===1?'dag wacht':'dagen wachten'} nog${lkErr?' ('+lkErr+')':''}. Ik probeer het vanzelf opnieuw.`:w?'Alles verstuurd, laatst '+w+'.':'Gekoppeld. Er is nog niets te versturen.'}
+$('#lkurl').value=S.link||'';
+$('#lksave').onclick=async()=>{const u=$('#lkurl').value.trim();if(!LK.test(u)){toast('Dit is geen geldige link. Hij begint met https://script.google.com/ en eindigt op /exec.');return}
+  const b=$('#lksave');b.disabled=true;b.textContent='Testen…';try{await post(u,{test:1});S.link=u;const from=shift(today(),-60);S.due={};Object.keys(S.days).filter(d=>d>=from).forEach(d=>S.due[d]=1);save();toast('Gekoppeld. Je dagboek gaat nu vanzelf mee.');push()}
+  catch(e){toast('De koppeling geeft geen antwoord. Staat toegang op Iedereen?')}finally{b.disabled=false;b.textContent='Koppel & test';lkShow()}};
+$('#lkoff').onclick=()=>{if(!S.link)return;S.link='';S.due={};S.sentAt='';clearTimeout(lkT);save();$('#lkurl').value='';lkShow();toast('Ontkoppeld. Wat al verstuurd is, blijft in je spreadsheet staan.')};
+addEventListener('online',()=>later(800));document.addEventListener('visibilitychange',()=>{if(!document.hidden)later(500)});
+if(!S.due||typeof S.due!=='object')S.due={};lkShow();later(1500);
+
 $('#copy').onclick=async()=>{const d=diary(),n=Object.keys(d.days).length;if(!n){toast('Er staat nog niets in je dagboek.');return}
   const t=JSON.stringify(d);let ok=false;try{await navigator.clipboard.writeText(t);ok=true}catch(e){const x=document.createElement('textarea');x.value=t;x.style.cssText='position:fixed;opacity:0';document.body.appendChild(x);x.focus();x.select();x.setSelectionRange(0,t.length);try{ok=document.execCommand('copy')}catch(y){}x.remove()}
   toast(ok?`${n} ${n===1?'dag':'dagen'} gekopieerd. Plak ze nu in de andere app.`:'Kopiëren lukte niet. Gebruik Back-up opslaan.')};
 $('#import').addEventListener('change',async e=>{const f=e.target.files?.[0];if(!f)return;
-  try{const d=JSON.parse(await f.text());if(!d||typeof d.days!=='object')throw 0;S.days={...S.days,...d.days};if(d.goals)S.goals=d.goals;if(Array.isArray(d.custom))S.custom=[...S.custom,...d.custom.filter(c=>!S.custom.some(x=>x.k===c.k))];
-    save();goals=calc(S.goals);Parser.build(S.custom);fillGoals();render();toast('Back-up teruggezet')}catch(x){toast('Dit is geen geldige back-up.')}finally{e.target.value=''}});
+  try{const d=JSON.parse(await f.text());if(!d||typeof d.days!=='object')throw 0;S.days={...S.days,...d.days};if(S.link)Object.keys(d.days).forEach(x=>S.due[x]=1);if(d.goals)S.goals=d.goals;if(Array.isArray(d.custom))S.custom=[...S.custom,...d.custom.filter(c=>!S.custom.some(x=>x.k===c.k))];
+    save();later(500);goals=calc(S.goals);Parser.build(S.custom);fillGoals();render();toast('Back-up teruggezet')}catch(x){toast('Dit is geen geldige back-up.')}finally{e.target.value=''}});
 
 const showNudge=()=>{$('#nudge').hidden=!!S.key||localStorage.getItem('pd-nudge')==='x'};
 $('#nudgex').onclick=()=>{try{localStorage.setItem('pd-nudge','x')}catch(e){}$('#nudge').hidden=true};
