@@ -14,7 +14,7 @@ Houd je eten bij door het in te spreken. Zeg bijvoorbeeld *"2 sneetjes brood en 
 - **Dagdoelen**: kies je calorieën en een verdeling, de grammen eiwit, koolhydraten en vet worden automatisch berekend.
 - **Slimme modus (aanbevolen, gratis)**: met een eigen Google Gemini-sleutel verstaat de app je spraak veel beter, snapt hij lange en losse zinnen, en kun je **foto's** van je bord maken.
 
-Alles staat alleen op je eigen telefoon. Iedereen die de app opent, heeft zijn eigen dagboek. Maak af en toe een back-up via **Back-up**.
+Alles staat alleen op je eigen telefoon. Iedereen die de app opent, heeft zijn eigen dagboek. Maak af en toe een back-up via **Back-up**. Met **Kopieer dagboek** zet je de laatste 60 dagen op je klembord om in een andere app te plakken.
 
 ## Op je telefoon zetten
 

@@ -248,6 +248,8 @@ ol{padding-left:20px;margin:10px 0;font-size:15px}
     <summary>Back-up</summary>
     <p class="fine">Je gegevens staan alleen op dit apparaat. Maak af en toe een back-up, of zet ze zo over naar een andere telefoon.</p>
     <div class="two"><button class="dark" id="export">Back-up opslaan</button><label class="filebtn ghost">Back-up terugzetten<input id="import" type="file" accept="application/json,.json"></label></div>
+    <button class="go full" id="copy" style="margin-top:12px">Kopieer dagboek</button>
+    <p class="fine">Zet de laatste 60 dagen op je klembord. Zo plak je ze in een andere app, bijvoorbeeld in LIFE OS bij Voeding › Uit telefoon-app. Je sleutel gaat niet mee.</p>
   </details>
 
   <details>
@@ -618,6 +620,11 @@ $('#aisave').onclick=async()=>{const v=$('#aikey').value.trim();if(!v||v.startsW
   finally{$('#aisave').disabled=false;$('#aisave').textContent='Opslaan & testen';render()}};
 $('#aidel').onclick=()=>{S.key='';save();$('#aikey').value='';render();toast('Slimme modus staat uit')};
 $('#export').onclick=()=>{const data={...S,key:undefined,exported:new Date().toISOString()};const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));a.download=`praat-dieet-backup-${today()}.json`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
+/* dagboek naar het klembord: alleen datum, tijd, maaltijd en producten; niet wat je letterlijk zei en niet je sleutel */
+const diary=()=>{const from=shift(today(),-60),days={};Object.keys(S.days).filter(d=>d>=from).sort().forEach(d=>{const l=(S.days[d]||[]).map(e=>({id:e.id,time:e.time||'',meal:e.meal||'snack',items:(e.items||[]).map(i=>({n:i.n,q:i.q||'',kcal:Math.round(+i.kcal||0),p:r1(i.p),c:r1(i.c),f:r1(i.f)}))})).filter(e=>e.items.length);if(l.length)days[d]=l});return{app:'praat-dieet',v:1,days,goals:S.goals}};
+$('#copy').onclick=async()=>{const d=diary(),n=Object.keys(d.days).length;if(!n){toast('Er staat nog niets in je dagboek.');return}
+  const t=JSON.stringify(d);let ok=false;try{await navigator.clipboard.writeText(t);ok=true}catch(e){const x=document.createElement('textarea');x.value=t;x.style.cssText='position:fixed;opacity:0';document.body.appendChild(x);x.focus();x.select();x.setSelectionRange(0,t.length);try{ok=document.execCommand('copy')}catch(y){}x.remove()}
+  toast(ok?`${n} ${n===1?'dag':'dagen'} gekopieerd. Plak ze nu in de andere app.`:'Kopiëren lukte niet. Gebruik Back-up opslaan.')};
 $('#import').addEventListener('change',async e=>{const f=e.target.files?.[0];if(!f)return;
   try{const d=JSON.parse(await f.text());if(!d||typeof d.days!=='object')throw 0;S.days={...S.days,...d.days};if(d.goals)S.goals=d.goals;if(Array.isArray(d.custom))S.custom=[...S.custom,...d.custom.filter(c=>!S.custom.some(x=>x.k===c.k))];
     save();goals=calc(S.goals);Parser.build(S.custom);fillGoals();render();toast('Back-up teruggezet')}catch(x){toast('Dit is geen geldige back-up.')}finally{e.target.value=''}});
